@@ -47,18 +47,42 @@ export function DocumentPage({ doc }) {
 
 Mở tài liệu khác trên cùng trang thì thêm `key={doc.id}`, hoặc gọi `ref.current.setContent(...)`.
 
+### Quản lý nội dung bằng state
+
+```tsx
+const [content, setContent] = useState(doc.content)
+
+<WordEditor
+  value={content}
+  onChange={({ json }) => setContent(json)}
+  maxLength={5000}
+  disabled={saving}
+/>
+```
+
+Truyền lại đúng `json` (hoặc `html`) vừa nhận, ngay trong `onChange`. Nếu debounce hoặc sao chép dữ liệu trước khi truyền về, editor sẽ coi đó là nội dung mới và con trỏ bị nhảy. Không cần điều khiển từ ngoài thì dùng `defaultValue` cho nhẹ.
+
 ## Props
 
 | Prop | Ý nghĩa |
 |---|---|
 | `defaultValue` | Nội dung ban đầu: JSON đã lưu hoặc chuỗi HTML |
+| `value` | Nội dung do app quản lý, dùng cùng `onChange` |
+| `maxLength` | Số ký tự tối đa, không tính ảnh và xuống dòng. Gõ quá bị chặn, dán quá bị cắt, file Word quá dài báo lỗi |
+| `disabled` | Khóa và làm mờ editor, vẫn hiện thanh công cụ |
+| `readOnly` | Chỉ xem, ẩn thanh công cụ |
 | `uploadImage(file)` | Trả về URL của ảnh. Không truyền thì ảnh nhúng base64 vào nội dung |
 | `onSave({ json, html })` | Gọi khi bấm Lưu hoặc Ctrl+S. Không truyền thì ẩn nút Lưu |
-| `onChange(editor)` | Gọi mỗi khi nội dung đổi |
+| `onChange({ json, html, characters, editor })` | Gọi mỗi khi nội dung đổi |
 | `onReady(editor)` | Gọi khi editor sẵn sàng |
 | `onError(error)` | Gọi khi upload, mở file hoặc lưu bị lỗi |
-| `readOnly` | Chỉ xem, ẩn thanh công cụ |
-| `placeholder`, `height`, `className`, `style` | Giao diện. `height` mặc định `80vh` |
+| `onFocus(editor)`, `onBlur(editor)` | Vào hoặc rời khung editor. Bấm thanh công cụ không tính là rời |
+| `maxImageSize` | Dung lượng tối đa của mỗi ảnh, tính bằng MB |
+| `hiddenTools` | Các nút cần ẩn, ví dụ `['print', 'table', 'search']` |
+| `autoFocus`, `spellCheck` | Mặc định tắt |
+| `placeholder`, `height`, `id`, `className`, `style` | Giao diện. `height` mặc định `80vh` |
+
+`hiddenTools` nhận: `openWord`, `print`, `undo`, `redo`, `style`, `font`, `fontSize`, `bold`, `italic`, `underline`, `strike`, `subscript`, `superscript`, `color`, `highlight`, `clearFormat`, `align`, `lineHeight`, `bulletList`, `orderedList`, `taskList`, `indent`, `image`, `table`, `link`, `quote`, `divider`, `pageBreak`, `search`. Prop này chỉ ẩn nút; phím tắt định dạng như Ctrl+B vẫn dùng được.
 
 ## Ref
 

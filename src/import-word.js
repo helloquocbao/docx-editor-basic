@@ -59,7 +59,7 @@ function formatCollector(mammoth) {
 }
 
 // Trả về HTML sạch; ảnh trong file Word được upload và thay bằng URL.
-export async function importWord(file, { uploadImage } = {}) {
+export async function importWord(file, options = {}) {
   // Chỉ tải mammoth khi thật sự mở file Word, để trang chính nhẹ hơn.
   const module = await import('mammoth/mammoth.browser.js')
   const mammoth = module.default ?? module
@@ -80,7 +80,7 @@ export async function importWord(file, { uploadImage } = {}) {
     convertImage: mammoth.images.imgElement(async (image) => {
       try {
         const buffer = await image.readAsArrayBuffer()
-        const url = await toImageUrl(new File([buffer], 'word-image', { type: image.contentType }), uploadImage)
+        const url = await toImageUrl(new File([buffer], 'word-image', { type: image.contentType }), options)
         // Gắn URL thật sau khi lọc HTML, vì bộ lọc bỏ các dạng như blob:
         return { src: `word-image-${urls.push(url) - 1}` }
       } catch (e) {

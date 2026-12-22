@@ -12,13 +12,28 @@ function App() {
   const editor = useRef<WordEditorRef>(null)
   const [saved, setSaved] = useState<JSONContent | null>(null)
   const [version, setVersion] = useState(0)
+  const [maxLength, setMaxLength] = useState(2000)
+  const [disabled, setDisabled] = useState(false)
+  const [readOnly, setReadOnly] = useState(false)
+  const [characters, setCharacters] = useState(0)
 
   return (
     <main style={{ maxWidth: 1100, margin: '0 auto', padding: 16, fontFamily: 'system-ui, sans-serif' }}>
       <h1>docx-editor-basic</h1>
+      <p style={{ display: 'flex', flexWrap: 'wrap', gap: 20 }}>
+        <label>maxLength <input type="number" min={0} value={maxLength} onChange={(e) => setMaxLength(Number(e.target.value))} /></label>
+        <label><input type="checkbox" checked={disabled} onChange={(e) => setDisabled(e.target.checked)} /> disabled</label>
+        <label><input type="checkbox" checked={readOnly} onChange={(e) => setReadOnly(e.target.checked)} /> readOnly</label>
+        <span>onChange: {characters} ký tự</span>
+      </p>
       <WordEditor
         ref={editor}
         height="75vh"
+        maxLength={maxLength}
+        maxImageSize={5}
+        disabled={disabled}
+        readOnly={readOnly}
+        onChange={(data) => setCharacters(data.characters)}
         uploadImage={uploadImage}
         onSave={async ({ json }) => {
           // Dự án thật: await fetch('/api/documents/123', { method: 'PUT', body: JSON.stringify(json), ... })

@@ -1,6 +1,6 @@
 {
   "name": "docx-editor-basic",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "license": "UNLICENSED",
   "description": "Trình soạn thảo kiểu Word cho React, mở được file .docx",
@@ -55,6 +55,8 @@
   "devDependencies": {
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "vite": "^8.4.5"
+    "vite": "^8.4.5",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0"
   }
 }

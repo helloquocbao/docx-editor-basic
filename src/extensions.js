@@ -10,6 +10,7 @@ import { TextStyleKit } from '@tiptap/extension-text-style'
 import { Placeholder } from '@tiptap/extensions'
 import { StarterKit } from '@tiptap/starter-kit'
 import { IMAGE_TYPES } from './images.js'
+import { CharacterLimit } from './limit.js'
 import { Search } from './search.js'
 
 const BLOCKS = ['paragraph', 'heading']
@@ -110,7 +111,7 @@ const withBackground = (cell) => cell.extend({
   },
 })
 
-export const createExtensions = ({ insertImages, placeholder, allowBase64 }) => [
+export const createExtensions = ({ insertImages, placeholder, allowBase64, getLimit, onLimitReached }) => [
   StarterKit.configure({ link: { openOnClick: false, defaultProtocol: 'https' } }),
   TextStyleKit.configure({ lineHeight: false }),
   TextAlign.configure({ types: BLOCKS }),
@@ -132,6 +133,7 @@ export const createExtensions = ({ insertImages, placeholder, allowBase64 }) => 
     onDrop: (_editor, files, pos) => insertImages(files, pos),
     onPaste: (_editor, files) => insertImages(files),
   }),
+  CharacterLimit.configure({ getLimit, onReached: onLimitReached }),
   ParagraphFormat,
   PageBreak,
   Search,

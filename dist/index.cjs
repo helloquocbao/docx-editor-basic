@@ -54,13 +54,37 @@ var toDataUrl = (file) => new Promise((resolve, reject) => {
 	reader.onerror = () => reject(/* @__PURE__ */ new Error("Không đọc được ảnh"));
 	reader.readAsDataURL(file);
 });
-async function toImageUrl(file, uploadImage) {
+async function toImageUrl(file, { uploadImage, maxImageSize } = {}) {
 	if (!IMAGE_TYPES.includes(file.type)) throw new Error("Chỉ nhận ảnh PNG, JPG, GIF hoặc WebP");
+	if (maxImageSize && file.size > maxImageSize * 1024 * 1024) throw new Error(`Ảnh vượt quá ${maxImageSize} MB`);
 	if (!uploadImage) return toDataUrl(file);
 	const url = await uploadImage(file);
 	if (typeof url !== "string" || !url) throw new Error("uploadImage phải trả về URL của ảnh");
 	return url;
 }
+// src/limit.js
+var countCharacters = (doc) => doc.textBetween(0, doc.content.size).length;
+var CharacterLimit = _tiptap_core.Extension.create({
+	name: "characterLimit",
+	addOptions: () => ({
+		getLimit: () => void 0,
+		onReached: () => {}
+	}),
+	addProseMirrorPlugins() {
+		const { getLimit, onReached } = this.options;
+		return [new _tiptap_pm_state.Plugin({ filterTransaction(tr, state) {
+			const limit = getLimit();
+			if (!tr.docChanged || limit == null || tr.getMeta("ignoreLimit") || tr.getMeta("history$")) return true;
+			const size = countCharacters(tr.doc);
+			if (size <= limit || size <= countCharacters(state.doc)) return true;
+			onReached(limit);
+			if (!tr.getMeta("paste")) return false;
+			const end = tr.selection.$head.pos;
+			tr.deleteRange(Math.max(0, end - (size - limit)), end);
+			return countCharacters(tr.doc) <= limit;
+		} })];
+	}
+});
 // src/search.js
 var searchKey = new _tiptap_pm_state.PluginKey("search");
 function findMatches(doc, term) {
@@ -230,7 +254,7 @@ var withBackground = (cell) => cell.extend({ addAttributes() {
 		}
 	};
 } });
-var createExtensions = ({ insertImages, placeholder, allowBase64 }) => [
+var createExtensions = ({ insertImages, placeholder, allowBase64, getLimit, onLimitReached }) => [
 	_tiptap_starter_kit.StarterKit.configure({ link: {
 		openOnClick: false,
 		defaultProtocol: "https"
@@ -264,6 +288,10 @@ var createExtensions = ({ insertImages, placeholder, allowBase64 }) => [
 		allowedMimeTypes: IMAGE_TYPES,
 		onDrop: (_editor, files, pos) => insertImages(files, pos),
 		onPaste: (_editor, files) => insertImages(files)
+	}),
+	CharacterLimit.configure({
+		getLimit,
+		onReached: onLimitReached
 	}),
 	ParagraphFormat,
 	PageBreak,
@@ -356,7 +384,7 @@ function formatCollector(mammoth) {
 		styleMap: () => [...[...rules.values()].map((r) => r.rule), ...BASE_STYLES]
 	};
 }
-async function importWord(file, { uploadImage } = {}) {
+async function importWord(file, options = {}) {
 	const module = await import("mammoth/mammoth.browser.js");
 	const mammoth = module.default ?? module;
 	const arrayBuffer = await file.arrayBuffer();
@@ -373,7 +401,7 @@ async function importWord(file, { uploadImage } = {}) {
 		convertImage: mammoth.images.imgElement(async (image) => {
 			try {
 				const buffer = await image.readAsArrayBuffer();
-				const url = await toImageUrl(new File([buffer], "word-image", { type: image.contentType }), uploadImage);
+				const url = await toImageUrl(new File([buffer], "word-image", { type: image.contentType }), options);
 				return { src: `word-image-${urls.push(url) - 1}` };
 			} catch (e) {
 				console.warn("Bỏ qua ảnh trong file Word:", image.contentType, e);
@@ -482,7 +510,7 @@ var COLORS = [
 	"#a9c8f5",
 	"#d5b5e0"
 ];
-function createToolbar(editor, { root, bar, context, searchPanel, scroller, pickImage, signal }) {
+function createToolbar(editor, { root, bar, context, searchPanel, scroller, pickImage, options, signal }) {
 	const updates = [];
 	const run = (fn) => fn(editor.chain().focus()).run();
 	const cleanFont = (f) => (f || "").split(",")[0].replace(/["']/g, "").trim();
@@ -589,6 +617,10 @@ function createToolbar(editor, { root, bar, context, searchPanel, scroller, pick
 		});
 		return el;
 	}
+	const tool = (name, el) => {
+		el.dataset.tool = name;
+		return el;
+	};
 	const group = (...items) => h("div", { className: "group" }, ...items);
 	const attr = (name) => editor.getAttributes("textStyle")[name];
 	const tableButton = button(lucide.Table, "Chèn bảng", (el) => togglePopover(el, () => {
@@ -707,11 +739,11 @@ function createToolbar(editor, { root, bar, context, searchPanel, scroller, pick
 	});
 	root.addEventListener("keydown", (e) => {
 		if (!(e.ctrlKey || e.metaKey) || e.altKey || !editor.isEditable) return;
-		if (e.key.toLowerCase() === "f") {
+		if (e.key.toLowerCase() === "f" && !options().hiddenTools?.includes("search")) {
 			e.preventDefault();
 			toggleSearch(true);
 		}
-		if (e.key.toLowerCase() === "k") {
+		if (e.key.toLowerCase() === "k" && !linkButton.hidden) {
 			e.preventDefault();
 			linkButton.click();
 		}
@@ -721,18 +753,18 @@ function createToolbar(editor, { root, bar, context, searchPanel, scroller, pick
 		"right",
 		"justify"
 	].some((a) => editor.isActive({ textAlign: a })) });
-	bar.append(group(button(lucide.Undo2, "Hoàn tác (Ctrl+Z)", () => run((c) => c.undo()), { enabled: () => editor.can().undo() }), button(lucide.Redo2, "Làm lại (Ctrl+Y)", () => run((c) => c.redo()), { enabled: () => editor.can().redo() })), group(select("Kiểu đoạn", [["0", "Văn bản thường"], ...[
+	bar.append(group(tool("undo", button(lucide.Undo2, "Hoàn tác (Ctrl+Z)", () => run((c) => c.undo()), { enabled: () => editor.can().undo() })), tool("redo", button(lucide.Redo2, "Làm lại (Ctrl+Y)", () => run((c) => c.redo()), { enabled: () => editor.can().redo() }))), group(tool("style", select("Kiểu đoạn", [["0", "Văn bản thường"], ...[
 		1,
 		2,
 		3,
 		4
-	].map((n) => [`${n}`, `Tiêu đề ${n}`])], () => `${editor.getAttributes("heading").level || 0}`, (v) => run((c) => v === "0" ? c.setParagraph() : c.setHeading({ level: Number(v) }))), select("Font chữ", [["", "Mặc định"], ...FONTS.map((f) => [f, f])], () => cleanFont(attr("fontFamily")), (v) => run((c) => v ? c.setFontFamily(`"${v}"`) : c.unsetFontFamily()), "font"), select("Cỡ chữ", [["", "Cỡ"], ...SIZES.map((s) => [`${s}pt`, `${s}`])], () => attr("fontSize") || "", (v) => run((c) => v ? c.setFontSize(v) : c.unsetFontSize()), "size")), group(mark(lucide.Bold, "Đậm (Ctrl+B)", "bold", "toggleBold"), mark(lucide.Italic, "Nghiêng (Ctrl+I)", "italic", "toggleItalic"), mark(lucide.Underline, "Gạch chân (Ctrl+U)", "underline", "toggleUnderline"), mark(lucide.Strikethrough, "Gạch ngang", "strike", "toggleStrike"), mark(lucide.Subscript, "Chỉ số dưới", "subscript", "toggleSubscript"), mark(lucide.Superscript, "Chỉ số trên", "superscript", "toggleSuperscript"), colorButton(lucide.Baseline, "Màu chữ", () => attr("color"), (v) => run((c) => v ? c.setColor(v) : c.unsetColor())), colorButton(lucide.Highlighter, "Tô nền chữ", () => attr("backgroundColor"), (v) => run((c) => v ? c.setBackgroundColor(v) : c.unsetBackgroundColor())), button(lucide.RemoveFormatting, "Xóa định dạng chữ", () => run((c) => c.unsetAllMarks()))), group(align(lucide.TextAlignStart, "Căn trái", "left"), align(lucide.TextAlignCenter, "Căn giữa", "center"), align(lucide.TextAlignEnd, "Căn phải", "right"), align(lucide.TextAlignJustify, "Căn đều", "justify"), select("Giãn dòng", [["", "Giãn dòng"], ...[
+	].map((n) => [`${n}`, `Tiêu đề ${n}`])], () => `${editor.getAttributes("heading").level || 0}`, (v) => run((c) => v === "0" ? c.setParagraph() : c.setHeading({ level: Number(v) })))), tool("font", select("Font chữ", [["", "Mặc định"], ...FONTS.map((f) => [f, f])], () => cleanFont(attr("fontFamily")), (v) => run((c) => v ? c.setFontFamily(`"${v}"`) : c.unsetFontFamily()), "font")), tool("fontSize", select("Cỡ chữ", [["", "Cỡ"], ...SIZES.map((s) => [`${s}pt`, `${s}`])], () => attr("fontSize") || "", (v) => run((c) => v ? c.setFontSize(v) : c.unsetFontSize()), "size"))), group(tool("bold", mark(lucide.Bold, "Đậm (Ctrl+B)", "bold", "toggleBold")), tool("italic", mark(lucide.Italic, "Nghiêng (Ctrl+I)", "italic", "toggleItalic")), tool("underline", mark(lucide.Underline, "Gạch chân (Ctrl+U)", "underline", "toggleUnderline")), tool("strike", mark(lucide.Strikethrough, "Gạch ngang", "strike", "toggleStrike")), tool("subscript", mark(lucide.Subscript, "Chỉ số dưới", "subscript", "toggleSubscript")), tool("superscript", mark(lucide.Superscript, "Chỉ số trên", "superscript", "toggleSuperscript")), tool("color", colorButton(lucide.Baseline, "Màu chữ", () => attr("color"), (v) => run((c) => v ? c.setColor(v) : c.unsetColor()))), tool("highlight", colorButton(lucide.Highlighter, "Tô nền chữ", () => attr("backgroundColor"), (v) => run((c) => v ? c.setBackgroundColor(v) : c.unsetBackgroundColor()))), tool("clearFormat", button(lucide.RemoveFormatting, "Xóa định dạng chữ", () => run((c) => c.unsetAllMarks())))), group(tool("align", align(lucide.TextAlignStart, "Căn trái", "left")), tool("align", align(lucide.TextAlignCenter, "Căn giữa", "center")), tool("align", align(lucide.TextAlignEnd, "Căn phải", "right")), tool("align", align(lucide.TextAlignJustify, "Căn đều", "justify")), tool("lineHeight", select("Giãn dòng", [["", "Giãn dòng"], ...[
 		"1",
 		"1.15",
 		"1.5",
 		"2",
 		"2.5"
-	].map((v) => [v, v])], () => editor.getAttributes("heading").lineHeight || editor.getAttributes("paragraph").lineHeight || "", (v) => run((c) => c.setLineHeight(v || null)), "spacing")), group(mark(lucide.List, "Danh sách", "bulletList", "toggleBulletList"), mark(lucide.ListOrdered, "Danh sách đánh số", "orderedList", "toggleOrderedList"), mark(lucide.ListTodo, "Danh sách việc", "taskList", "toggleTaskList"), button(lucide.ListIndentDecrease, "Giảm thụt lề (Shift+Tab)", () => run((c) => c.changeIndent(-1))), button(lucide.ListIndentIncrease, "Tăng thụt lề (Tab)", () => run((c) => c.changeIndent(1)))), group(button(lucide.Image, "Chèn ảnh", pickImage), tableButton, linkButton, mark(lucide.TextQuote, "Trích dẫn", "blockquote", "toggleBlockquote"), button(lucide.Minus, "Đường kẻ ngang", () => run((c) => c.setHorizontalRule())), button(lucide.SeparatorHorizontal, "Ngắt trang (Ctrl+Enter)", () => run((c) => c.insertPageBreak())), button(lucide.Search, "Tìm và thay (Ctrl+F)", () => toggleSearch())));
+	].map((v) => [v, v])], () => editor.getAttributes("heading").lineHeight || editor.getAttributes("paragraph").lineHeight || "", (v) => run((c) => c.setLineHeight(v || null)), "spacing"))), group(tool("bulletList", mark(lucide.List, "Danh sách", "bulletList", "toggleBulletList")), tool("orderedList", mark(lucide.ListOrdered, "Danh sách đánh số", "orderedList", "toggleOrderedList")), tool("taskList", mark(lucide.ListTodo, "Danh sách việc", "taskList", "toggleTaskList")), tool("indent", button(lucide.ListIndentDecrease, "Giảm thụt lề (Shift+Tab)", () => run((c) => c.changeIndent(-1)))), tool("indent", button(lucide.ListIndentIncrease, "Tăng thụt lề (Tab)", () => run((c) => c.changeIndent(1))))), group(tool("image", button(lucide.Image, "Chèn ảnh", pickImage)), tool("table", tableButton), tool("link", linkButton), tool("quote", mark(lucide.TextQuote, "Trích dẫn", "blockquote", "toggleBlockquote")), tool("divider", button(lucide.Minus, "Đường kẻ ngang", () => run((c) => c.setHorizontalRule()))), tool("pageBreak", button(lucide.SeparatorHorizontal, "Ngắt trang (Ctrl+Enter)", () => run((c) => c.insertPageBreak()))), tool("search", button(lucide.Search, "Tìm và thay (Ctrl+F)", () => toggleSearch()))));
 	const text = (label, fn) => {
 		const el = h("button", {
 			type: "button",
@@ -813,9 +845,15 @@ function createWordEditor(root, options) {
 	const abort = new AbortController();
 	const initial = options();
 	let editor;
+	let busy = false;
+	let limitShown = null;
+	let emitted = null;
+	let lastValue = initial.value;
+	const editable = () => !busy && !options().readOnly && !options().disabled;
 	const status = h("span", { role: "status" });
 	const count = h("span");
 	function setStatus(text, error = null) {
+		limitShown = null;
 		status.textContent = text;
 		status.classList.toggle("error", !!error);
 		if (error) options().onError?.(error);
@@ -824,7 +862,7 @@ function createWordEditor(root, options) {
 		for (const file of files) {
 			setStatus(`Đang tải ảnh ${file.name}…`);
 			try {
-				const src = await toImageUrl(file, options().uploadImage);
+				const src = await toImageUrl(file, options());
 				if (editor.isDestroyed) return;
 				const at = Math.min(pos ?? editor.state.selection.to, editor.state.doc.content.size);
 				editor.chain().insertContentAt(at, {
@@ -848,14 +886,18 @@ function createWordEditor(root, options) {
 			throw error;
 		}
 		wordButton.disabled = true;
+		busy = true;
 		editor.setEditable(false, false);
 		setStatus(`Đang đọc ${file.name}…`);
 		try {
-			const { html, images, skipped } = await importWord(file, { uploadImage: options().uploadImage });
+			const { html, images, skipped } = await importWord(file, options());
 			if (editor.isDestroyed) return {
 				images,
 				skipped
 			};
+			const { maxLength } = options();
+			const length = countCharacters((0, _tiptap_core.createDocument)(html, editor.schema));
+			if (maxLength != null && length > maxLength) throw Object.assign(/* @__PURE__ */ new Error(`File có ${length} ký tự, vượt giới hạn ${maxLength}`), { shown: true });
 			editor.commands.setContent(html);
 			setStatus(`Đã nhập ${file.name}: ${images} ảnh` + (skipped ? `, bỏ qua ${skipped} ảnh không hỗ trợ` : ""));
 			return {
@@ -863,17 +905,18 @@ function createWordEditor(root, options) {
 				skipped
 			};
 		} catch (e) {
-			const error = new Error("Không đọc được file Word này", { cause: e });
+			const error = e.shown ? e : new Error("Không đọc được file Word này", { cause: e });
 			if (!editor.isDestroyed) setStatus(error.message, error);
 			throw error;
 		} finally {
-			if (!editor.isDestroyed) editor.setEditable(!options().readOnly, false);
+			busy = false;
+			if (!editor.isDestroyed) editor.setEditable(editable(), false);
 			wordButton.disabled = false;
 		}
 	}
 	async function save() {
 		const { onSave } = options();
-		if (!onSave || saveButton.disabled) return;
+		if (!onSave || saveButton.disabled || !editable()) return;
 		saveButton.disabled = true;
 		setStatus("Đang lưu…");
 		try {
@@ -913,7 +956,9 @@ function createWordEditor(root, options) {
 	});
 	const wordButton = button("Mở file Word", () => wordInput.click());
 	const saveButton = button("Lưu", save, "text primary");
-	saveButton.hidden = !initial.onSave;
+	const printButton = button("In / PDF", print);
+	wordButton.dataset.tool = "openWord";
+	printButton.dataset.tool = "print";
 	const bar = h("div", {
 		className: "rwe-toolbar",
 		role: "toolbar",
@@ -939,28 +984,27 @@ function createWordEditor(root, options) {
 		hidden: true
 	}, h("div", { className: "line" }, field("Tìm"), h("output"), action("Trước", "prev"), action("Sau", "next"), action("Đóng", "close")), h("div", { className: "line" }, field("Thay bằng"), action("Thay", "replace"), action("Thay tất cả", "all")));
 	const scroller = h("div", { className: "rwe-scroll" });
-	const elements = [
-		h("div", { className: "rwe-header" }, h("div", { className: "rwe-file" }, wordButton, button("In / PDF", print), saveButton), bar),
-		h("div", { className: "rwe-body" }, scroller, searchPanel),
-		h("div", { className: "rwe-footer" }, status, count),
-		context,
-		wordInput,
-		imageInput
-	];
-	root.append(...elements);
+	const header = h("div", { className: "rwe-header" }, h("div", { className: "rwe-file" }, wordButton, printButton, saveButton), bar);
+	root.append(header, h("div", { className: "rwe-body" }, scroller, searchPanel), h("div", { className: "rwe-footer" }, status, count), context, wordInput, imageInput);
 	editor = new _tiptap_core.Editor({
 		element: scroller,
 		extensions: createExtensions({
 			insertImages,
-			placeholder: initial.placeholder ?? "Nhập nội dung hoặc mở một file Word…",
+			placeholder: () => options().placeholder ?? "Nhập nội dung hoặc mở một file Word…",
+			getLimit: () => options().maxLength,
+			onLimitReached: (limit) => {
+				setStatus(`Đã đạt giới hạn ${limit} ký tự`);
+				limitShown = limit;
+			},
 			allowBase64: !initial.uploadImage
 		}),
-		content: initial.defaultValue ?? "",
-		editable: !initial.readOnly,
+		content: initial.value ?? initial.defaultValue ?? "",
+		editable: editable(),
+		autofocus: initial.autoFocus ? "end" : false,
 		editorProps: { attributes: {
 			class: "rwe-content",
 			"aria-label": "Nội dung tài liệu",
-			spellcheck: "false"
+			spellcheck: String(!!initial.spellCheck)
 		} }
 	});
 	createToolbar(editor, {
@@ -969,18 +1013,50 @@ function createWordEditor(root, options) {
 		context,
 		searchPanel,
 		scroller,
+		options,
 		signal: abort.signal,
 		pickImage: () => imageInput.click()
 	});
-	function countWords() {
-		const text = editor.getText({ blockSeparator: "\n" }).trim();
-		count.textContent = `${text ? text.split(/\s+/).length : 0} từ`;
+	function snapshot() {
+		const { doc } = editor.state;
+		const cache = {};
+		return {
+			editor,
+			characters: countCharacters(doc),
+			get json() {
+				return cache.json ??= doc.toJSON();
+			},
+			get html() {
+				return cache.html ??= editor.getHTML();
+			},
+			cache
+		};
 	}
-	countWords();
+	function showCount() {
+		const { maxLength } = options();
+		const text = editor.getText({ blockSeparator: "\n" }).trim();
+		const characters = countCharacters(editor.state.doc);
+		count.textContent = `${characters}${maxLength != null ? `/${maxLength}` : ""} ký tự · ${text ? text.split(/\s+/).length : 0} từ`;
+		if (limitShown != null && (limitShown !== maxLength || characters < maxLength)) setStatus("");
+		count.classList.toggle("error", maxLength != null && characters > maxLength);
+	}
 	editor.on("update", () => {
-		countWords();
-		options().onChange?.(editor);
+		showCount();
+		const { cache, ...rest } = Object.getOwnPropertyDescriptors(snapshot());
+		emitted = cache.value;
+		options().onChange?.(Object.defineProperties({}, rest));
 	});
+	function setContent(content) {
+		editor.chain().setMeta("ignoreLimit", true).setContent(content ?? "", { emitUpdate: false }).run();
+		emitted = null;
+		showCount();
+	}
+	root.addEventListener("focusin", (e) => {
+		if (!root.contains(e.relatedTarget)) options().onFocus?.(editor);
+	}, { signal: abort.signal });
+	root.addEventListener("focusout", (e) => {
+		if (!root.contains(e.relatedTarget)) options().onBlur?.(editor);
+	}, { signal: abort.signal });
 	root.addEventListener("keydown", (e) => {
 		if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s" && options().onSave) {
 			e.preventDefault();
@@ -991,13 +1067,21 @@ function createWordEditor(root, options) {
 		editor,
 		print,
 		openWord,
-		setContent(content) {
-			editor.commands.setContent(content, { emitUpdate: false });
-			countWords();
-		},
-		sync({ readOnly, onSave }) {
-			if (editor.isEditable === !!readOnly) editor.setEditable(!readOnly, false);
+		setContent,
+		sync() {
+			const { value, onSave, disabled, hiddenTools = [] } = options();
+			if (editor.isEditable !== editable()) editor.setEditable(editable(), false);
+			header.inert = !!disabled;
 			saveButton.hidden = !onSave;
+			header.querySelectorAll("[data-tool]").forEach((el) => {
+				el.hidden = hiddenTools.includes(el.dataset.tool);
+			});
+			if (value !== lastValue) {
+				lastValue = value;
+				const echoed = emitted && (value === emitted.json || value === emitted.html);
+				if (value !== void 0 && !echoed) setContent(value);
+			}
+			showCount();
 		},
 		destroy() {
 			abort.abort();
@@ -1008,7 +1092,7 @@ function createWordEditor(root, options) {
 }
 // src/WordEditor.jsx
 var WordEditor = (0, react.forwardRef)(function WordEditor(props, ref) {
-	const { className = "", style, height = "80vh", readOnly = false, onSave } = props;
+	const { className = "", style, height = "80vh", readOnly, disabled, id } = props;
 	const root = (0, react.useRef)(null);
 	const instance = (0, react.useRef)(null);
 	const latest = (0, react.useRef)(props);
@@ -1024,13 +1108,9 @@ var WordEditor = (0, react.forwardRef)(function WordEditor(props, ref) {
 			created.destroy();
 		};
 	}, []);
-	const hasSave = !!onSave;
 	(0, react.useEffect)(() => {
-		instance.current?.sync({
-			readOnly,
-			onSave: hasSave
-		});
-	}, [readOnly, hasSave]);
+		instance.current?.sync();
+	});
 	(0, react.useImperativeHandle)(ref, () => ({
 		get editor() {
 			return instance.current?.editor ?? null;
@@ -1046,7 +1126,14 @@ var WordEditor = (0, react.forwardRef)(function WordEditor(props, ref) {
 	}), []);
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 		ref: root,
-		className: `rwe${readOnly ? " rwe-readonly" : ""} ${className}`.trim(),
+		id,
+		"aria-disabled": disabled || void 0,
+		className: [
+			"rwe",
+			readOnly && "rwe-readonly",
+			disabled && "rwe-disabled",
+			className
+		].filter(Boolean).join(" "),
 		style: {
 			height,
 			...style

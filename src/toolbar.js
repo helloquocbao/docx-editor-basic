@@ -16,7 +16,7 @@ const COLORS = [
   '#f4b6b6', '#f9cb9c', '#ffe599', '#b6d7a8', '#a9c8f5', '#d5b5e0',
 ]
 
-export function createToolbar(editor, { root, bar, context, searchPanel, scroller, pickImage, signal }) {
+export function createToolbar(editor, { root, bar, context, searchPanel, scroller, pickImage, options, signal }) {
   const updates = []
   const run = (fn) => fn(editor.chain().focus()).run()
   const cleanFont = (f) => (f || '').split(',')[0].replace(/["']/g, '').trim()
@@ -99,6 +99,7 @@ export function createToolbar(editor, { root, bar, context, searchPanel, scrolle
     return el
   }
 
+  const tool = (name, el) => { el.dataset.tool = name; return el }
   const group = (...items) => h('div', { className: 'group' }, ...items)
   const attr = (name) => editor.getAttributes('textStyle')[name]
 
@@ -176,8 +177,8 @@ export function createToolbar(editor, { root, bar, context, searchPanel, scrolle
   })
   root.addEventListener('keydown', (e) => {
     if (!(e.ctrlKey || e.metaKey) || e.altKey || !editor.isEditable) return
-    if (e.key.toLowerCase() === 'f') { e.preventDefault(); toggleSearch(true) }
-    if (e.key.toLowerCase() === 'k') { e.preventDefault(); linkButton.click() }
+    if (e.key.toLowerCase() === 'f' && !options().hiddenTools?.includes('search')) { e.preventDefault(); toggleSearch(true) }
+    if (e.key.toLowerCase() === 'k' && !linkButton.hidden) { e.preventDefault(); linkButton.click() }
   })
 
   // ---- Thanh chính ----
@@ -186,48 +187,48 @@ export function createToolbar(editor, { root, bar, context, searchPanel, scrolle
   })
   bar.append(
     group(
-      button(Undo2, 'Hoàn tác (Ctrl+Z)', () => run((c) => c.undo()), { enabled: () => editor.can().undo() }),
-      button(Redo2, 'Làm lại (Ctrl+Y)', () => run((c) => c.redo()), { enabled: () => editor.can().redo() })),
+      tool('undo', button(Undo2, 'Hoàn tác (Ctrl+Z)', () => run((c) => c.undo()), { enabled: () => editor.can().undo() })),
+      tool('redo', button(Redo2, 'Làm lại (Ctrl+Y)', () => run((c) => c.redo()), { enabled: () => editor.can().redo() }))),
     group(
-      select('Kiểu đoạn', [['0', 'Văn bản thường'], ...[1, 2, 3, 4].map((n) => [`${n}`, `Tiêu đề ${n}`])],
+      tool('style', select('Kiểu đoạn', [['0', 'Văn bản thường'], ...[1, 2, 3, 4].map((n) => [`${n}`, `Tiêu đề ${n}`])],
         () => `${editor.getAttributes('heading').level || 0}`,
-        (v) => run((c) => (v === '0' ? c.setParagraph() : c.setHeading({ level: Number(v) })))),
-      select('Font chữ', [['', 'Mặc định'], ...FONTS.map((f) => [f, f])], () => cleanFont(attr('fontFamily')),
-        (v) => run((c) => (v ? c.setFontFamily(`"${v}"`) : c.unsetFontFamily())), 'font'),
-      select('Cỡ chữ', [['', 'Cỡ'], ...SIZES.map((s) => [`${s}pt`, `${s}`])], () => attr('fontSize') || '',
-        (v) => run((c) => (v ? c.setFontSize(v) : c.unsetFontSize())), 'size')),
+        (v) => run((c) => (v === '0' ? c.setParagraph() : c.setHeading({ level: Number(v) }))))),
+      tool('font', select('Font chữ', [['', 'Mặc định'], ...FONTS.map((f) => [f, f])], () => cleanFont(attr('fontFamily')),
+        (v) => run((c) => (v ? c.setFontFamily(`"${v}"`) : c.unsetFontFamily())), 'font')),
+      tool('fontSize', select('Cỡ chữ', [['', 'Cỡ'], ...SIZES.map((s) => [`${s}pt`, `${s}`])], () => attr('fontSize') || '',
+        (v) => run((c) => (v ? c.setFontSize(v) : c.unsetFontSize())), 'size'))),
     group(
-      mark(Bold, 'Đậm (Ctrl+B)', 'bold', 'toggleBold'),
-      mark(Italic, 'Nghiêng (Ctrl+I)', 'italic', 'toggleItalic'),
-      mark(Underline, 'Gạch chân (Ctrl+U)', 'underline', 'toggleUnderline'),
-      mark(Strikethrough, 'Gạch ngang', 'strike', 'toggleStrike'),
-      mark(Subscript, 'Chỉ số dưới', 'subscript', 'toggleSubscript'),
-      mark(Superscript, 'Chỉ số trên', 'superscript', 'toggleSuperscript'),
-      colorButton(Baseline, 'Màu chữ', () => attr('color'), (v) => run((c) => (v ? c.setColor(v) : c.unsetColor()))),
-      colorButton(Highlighter, 'Tô nền chữ', () => attr('backgroundColor'), (v) => run((c) => (v ? c.setBackgroundColor(v) : c.unsetBackgroundColor()))),
-      button(RemoveFormatting, 'Xóa định dạng chữ', () => run((c) => c.unsetAllMarks()))),
+      tool('bold', mark(Bold, 'Đậm (Ctrl+B)', 'bold', 'toggleBold')),
+      tool('italic', mark(Italic, 'Nghiêng (Ctrl+I)', 'italic', 'toggleItalic')),
+      tool('underline', mark(Underline, 'Gạch chân (Ctrl+U)', 'underline', 'toggleUnderline')),
+      tool('strike', mark(Strikethrough, 'Gạch ngang', 'strike', 'toggleStrike')),
+      tool('subscript', mark(Subscript, 'Chỉ số dưới', 'subscript', 'toggleSubscript')),
+      tool('superscript', mark(Superscript, 'Chỉ số trên', 'superscript', 'toggleSuperscript')),
+      tool('color', colorButton(Baseline, 'Màu chữ', () => attr('color'), (v) => run((c) => (v ? c.setColor(v) : c.unsetColor())))),
+      tool('highlight', colorButton(Highlighter, 'Tô nền chữ', () => attr('backgroundColor'), (v) => run((c) => (v ? c.setBackgroundColor(v) : c.unsetBackgroundColor())))),
+      tool('clearFormat', button(RemoveFormatting, 'Xóa định dạng chữ', () => run((c) => c.unsetAllMarks())))),
     group(
-      align(TextAlignStart, 'Căn trái', 'left'),
-      align(TextAlignCenter, 'Căn giữa', 'center'),
-      align(TextAlignEnd, 'Căn phải', 'right'),
-      align(TextAlignJustify, 'Căn đều', 'justify'),
-      select('Giãn dòng', [['', 'Giãn dòng'], ...['1', '1.15', '1.5', '2', '2.5'].map((v) => [v, v])],
+      tool('align', align(TextAlignStart, 'Căn trái', 'left')),
+      tool('align', align(TextAlignCenter, 'Căn giữa', 'center')),
+      tool('align', align(TextAlignEnd, 'Căn phải', 'right')),
+      tool('align', align(TextAlignJustify, 'Căn đều', 'justify')),
+      tool('lineHeight', select('Giãn dòng', [['', 'Giãn dòng'], ...['1', '1.15', '1.5', '2', '2.5'].map((v) => [v, v])],
         () => editor.getAttributes('heading').lineHeight || editor.getAttributes('paragraph').lineHeight || '',
-        (v) => run((c) => c.setLineHeight(v || null)), 'spacing')),
+        (v) => run((c) => c.setLineHeight(v || null)), 'spacing'))),
     group(
-      mark(List, 'Danh sách', 'bulletList', 'toggleBulletList'),
-      mark(ListOrdered, 'Danh sách đánh số', 'orderedList', 'toggleOrderedList'),
-      mark(ListTodo, 'Danh sách việc', 'taskList', 'toggleTaskList'),
-      button(ListIndentDecrease, 'Giảm thụt lề (Shift+Tab)', () => run((c) => c.changeIndent(-1))),
-      button(ListIndentIncrease, 'Tăng thụt lề (Tab)', () => run((c) => c.changeIndent(1)))),
+      tool('bulletList', mark(List, 'Danh sách', 'bulletList', 'toggleBulletList')),
+      tool('orderedList', mark(ListOrdered, 'Danh sách đánh số', 'orderedList', 'toggleOrderedList')),
+      tool('taskList', mark(ListTodo, 'Danh sách việc', 'taskList', 'toggleTaskList')),
+      tool('indent', button(ListIndentDecrease, 'Giảm thụt lề (Shift+Tab)', () => run((c) => c.changeIndent(-1)))),
+      tool('indent', button(ListIndentIncrease, 'Tăng thụt lề (Tab)', () => run((c) => c.changeIndent(1))))),
     group(
-      button(Image, 'Chèn ảnh', pickImage),
-      tableButton,
-      linkButton,
-      mark(TextQuote, 'Trích dẫn', 'blockquote', 'toggleBlockquote'),
-      button(Minus, 'Đường kẻ ngang', () => run((c) => c.setHorizontalRule())),
-      button(SeparatorHorizontal, 'Ngắt trang (Ctrl+Enter)', () => run((c) => c.insertPageBreak())),
-      button(Search, 'Tìm và thay (Ctrl+F)', () => toggleSearch())),
+      tool('image', button(Image, 'Chèn ảnh', pickImage)),
+      tool('table', tableButton),
+      tool('link', linkButton),
+      tool('quote', mark(TextQuote, 'Trích dẫn', 'blockquote', 'toggleBlockquote')),
+      tool('divider', button(Minus, 'Đường kẻ ngang', () => run((c) => c.setHorizontalRule()))),
+      tool('pageBreak', button(SeparatorHorizontal, 'Ngắt trang (Ctrl+Enter)', () => run((c) => c.insertPageBreak()))),
+      tool('search', button(Search, 'Tìm và thay (Ctrl+F)', () => toggleSearch()))),
   )
 
   // ---- Thanh ngữ cảnh: hiện khi đang ở trong bảng hoặc chọn ảnh ----

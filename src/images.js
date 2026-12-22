@@ -8,8 +8,9 @@ const toDataUrl = (file) => new Promise((resolve, reject) => {
 })
 
 // Có uploadImage thì dùng URL server trả về; không có thì nhúng base64.
-export async function toImageUrl(file, uploadImage) {
+export async function toImageUrl(file, { uploadImage, maxImageSize } = {}) {
   if (!IMAGE_TYPES.includes(file.type)) throw new Error('Chỉ nhận ảnh PNG, JPG, GIF hoặc WebP')
+  if (maxImageSize && file.size > maxImageSize * 1024 * 1024) throw new Error(`Ảnh vượt quá ${maxImageSize} MB`)
   if (!uploadImage) return toDataUrl(file)
   const url = await uploadImage(file)
   if (typeof url !== 'string' || !url) throw new Error('uploadImage phải trả về URL của ảnh')

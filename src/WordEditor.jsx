@@ -2,7 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
 import { createWordEditor } from './core.js'
 
 export const WordEditor = forwardRef(function WordEditor(props, ref) {
-  const { className = '', style, height = '80vh', readOnly = false, onSave } = props
+  const { className = '', style, height = '80vh', readOnly, disabled, id } = props
   const root = useRef(null)
   const instance = useRef(null)
   const latest = useRef(props)
@@ -20,8 +20,7 @@ export const WordEditor = forwardRef(function WordEditor(props, ref) {
     }
   }, [])
 
-  const hasSave = !!onSave
-  useEffect(() => { instance.current?.sync({ readOnly, onSave: hasSave }) }, [readOnly, hasSave])
+  useEffect(() => { instance.current?.sync() })
 
   useImperativeHandle(ref, () => ({
     get editor() { return instance.current?.editor ?? null },
@@ -37,7 +36,9 @@ export const WordEditor = forwardRef(function WordEditor(props, ref) {
   return (
     <div
       ref={root}
-      className={`rwe${readOnly ? ' rwe-readonly' : ''} ${className}`.trim()}
+      id={id}
+      aria-disabled={disabled || undefined}
+      className={['rwe', readOnly && 'rwe-readonly', disabled && 'rwe-disabled', className].filter(Boolean).join(' ')}
       style={{ height, ...style }}
     />
   )

@@ -1,8 +1,9 @@
-import { Editor } from '@tiptap/core'
+import { createDocument, Editor } from '@tiptap/core'
 import { h } from './dom.js'
 import { createExtensions } from './extensions.js'
 import { IMAGE_TYPES, toImageUrl } from './images.js'
 import { importWord } from './import-word.js'
+import { countCharacters } from './limit.js'
 import { printDocument } from './print.js'
 import { createToolbar } from './toolbar.js'
 
@@ -11,10 +12,16 @@ export function createWordEditor(root, options) {
   const abort = new AbortController()
   const initial = options()
   let editor
+  let busy = false // đang đọc file Word
+  let limitShown = null // giới hạn đang được báo ở thanh trạng thái
+  let emitted = null // dữ liệu onChange gần nhất
+  let lastValue = initial.value
+  const editable = () => !busy && !options().readOnly && !options().disabled
 
   const status = h('span', { role: 'status' })
   const count = h('span')
   function setStatus(text, error = null) {
+    limitShown = null
     status.textContent = text
     status.classList.toggle('error', !!error)
     if (error) options().onError?.(error)
@@ -24,7 +31,7 @@ export function createWordEditor(root, options) {
     for (const file of files) {
       setStatus(`Đang tải ảnh ${file.name}…`)
       try {
-        const src = await toImageUrl(file, options().uploadImage)
+        const src = await toImageUrl(file, options())
         if (editor.isDestroyed) return
         const at = Math.min(pos ?? editor.state.selection.to, editor.state.doc.content.size)
         editor.chain().insertContentAt(at, { type: 'image', attrs: { src, alt: file.name } }).focus().run()
@@ -43,27 +50,34 @@ export function createWordEditor(root, options) {
       throw error
     }
     wordButton.disabled = true
+    busy = true
     editor.setEditable(false, false)
     setStatus(`Đang đọc ${file.name}…`)
     try {
-      const { html, images, skipped } = await importWord(file, { uploadImage: options().uploadImage })
+      const { html, images, skipped } = await importWord(file, options())
       if (editor.isDestroyed) return { images, skipped }
+      const { maxLength } = options()
+      const length = countCharacters(createDocument(html, editor.schema))
+      if (maxLength != null && length > maxLength) {
+        throw Object.assign(new Error(`File có ${length} ký tự, vượt giới hạn ${maxLength}`), { shown: true })
+      }
       editor.commands.setContent(html)
       setStatus(`Đã nhập ${file.name}: ${images} ảnh` + (skipped ? `, bỏ qua ${skipped} ảnh không hỗ trợ` : ''))
       return { images, skipped }
     } catch (e) {
-      const error = new Error('Không đọc được file Word này', { cause: e })
+      const error = e.shown ? e : new Error('Không đọc được file Word này', { cause: e })
       if (!editor.isDestroyed) setStatus(error.message, error)
       throw error
     } finally {
-      if (!editor.isDestroyed) editor.setEditable(!options().readOnly, false)
+      busy = false
+      if (!editor.isDestroyed) editor.setEditable(editable(), false)
       wordButton.disabled = false
     }
   }
 
   async function save() {
     const { onSave } = options()
-    if (!onSave || saveButton.disabled) return
+    if (!onSave || saveButton.disabled || !editable()) return
     saveButton.disabled = true
     setStatus('Đang lưu…')
     try {
@@ -93,7 +107,9 @@ export function createWordEditor(root, options) {
   const button = (textContent, onclick, className = 'text') => h('button', { type: 'button', className, textContent, onclick })
   const wordButton = button('Mở file Word', () => wordInput.click())
   const saveButton = button('Lưu', save, 'text primary')
-  saveButton.hidden = !initial.onSave
+  const printButton = button('In / PDF', print)
+  wordButton.dataset.tool = 'openWord'
+  printButton.dataset.tool = 'print'
 
   const bar = h('div', { className: 'rwe-toolbar', role: 'toolbar', aria: { label: 'Định dạng' } })
   const context = h('div', { className: 'rwe-context', hidden: true })
@@ -107,39 +123,77 @@ export function createWordEditor(root, options) {
     h('div', { className: 'line' }, field('Tìm'), h('output'), action('Trước', 'prev'), action('Sau', 'next'), action('Đóng', 'close')),
     h('div', { className: 'line' }, field('Thay bằng'), action('Thay', 'replace'), action('Thay tất cả', 'all')))
   const scroller = h('div', { className: 'rwe-scroll' })
-  const elements = [
-    h('div', { className: 'rwe-header' },
-      h('div', { className: 'rwe-file' }, wordButton, button('In / PDF', print), saveButton), bar),
+  const header = h('div', { className: 'rwe-header' },
+      h('div', { className: 'rwe-file' }, wordButton, printButton, saveButton), bar)
+  root.append(
+    header,
     h('div', { className: 'rwe-body' }, scroller, searchPanel),
     h('div', { className: 'rwe-footer' }, status, count),
     context, wordInput, imageInput,
-  ]
-  root.append(...elements)
+  )
 
   editor = new Editor({
     element: scroller,
     extensions: createExtensions({
       insertImages,
-      placeholder: initial.placeholder ?? 'Nhập nội dung hoặc mở một file Word…',
+      placeholder: () => options().placeholder ?? 'Nhập nội dung hoặc mở một file Word…',
+      getLimit: () => options().maxLength,
+      onLimitReached: (limit) => {
+        setStatus(`Đã đạt giới hạn ${limit} ký tự`)
+        limitShown = limit
+      },
       allowBase64: !initial.uploadImage,
     }),
-    content: initial.defaultValue ?? '',
-    editable: !initial.readOnly,
-    editorProps: { attributes: { class: 'rwe-content', 'aria-label': 'Nội dung tài liệu', spellcheck: 'false' } },
+    content: initial.value ?? initial.defaultValue ?? '',
+    editable: editable(),
+    autofocus: initial.autoFocus ? 'end' : false,
+    editorProps: { attributes: { class: 'rwe-content', 'aria-label': 'Nội dung tài liệu', spellcheck: String(!!initial.spellCheck) } },
   })
   createToolbar(editor, {
-    root, bar, context, searchPanel, scroller, signal: abort.signal, pickImage: () => imageInput.click(),
+    root, bar, context, searchPanel, scroller, options, signal: abort.signal, pickImage: () => imageInput.click(),
   })
 
-  function countWords() {
-    const text = editor.getText({ blockSeparator: '\n' }).trim()
-    count.textContent = `${text ? text.split(/\s+/).length : 0} từ`
+  // json và html chỉ tính khi app đọc tới, vì onChange chạy theo từng phím gõ.
+  function snapshot() {
+    const { doc } = editor.state
+    const cache = {}
+    return {
+      editor,
+      characters: countCharacters(doc),
+      get json() { return (cache.json ??= doc.toJSON()) },
+      get html() { return (cache.html ??= editor.getHTML()) },
+      cache,
+    }
   }
-  countWords()
+  function showCount() {
+    const { maxLength } = options()
+    const text = editor.getText({ blockSeparator: '\n' }).trim()
+    const characters = countCharacters(editor.state.doc)
+    count.textContent = `${characters}${maxLength != null ? `/${maxLength}` : ''} ký tự · ${text ? text.split(/\s+/).length : 0} từ`
+    if (limitShown != null && (limitShown !== maxLength || characters < maxLength)) setStatus('')
+    count.classList.toggle('error', maxLength != null && characters > maxLength)
+  }
   editor.on('update', () => {
-    countWords()
-    options().onChange?.(editor)
+    showCount()
+    const { cache, ...rest } = Object.getOwnPropertyDescriptors(snapshot())
+    emitted = cache.value
+    options().onChange?.(Object.defineProperties({}, rest))
   })
+
+  function setContent(content) {
+    editor.chain().setMeta('ignoreLimit', true).setContent(content ?? '', { emitUpdate: false }).run()
+    emitted = null
+    showCount()
+  }
+
+  // Focus tính cho cả khung: bấm thanh công cụ không bị coi là rời editor.
+  root.addEventListener('focusin', (e) => {
+    if (!root.contains(e.relatedTarget)) options().onFocus?.(editor)
+  }, { signal: abort.signal })
+  root.addEventListener('focusout', (e) => {
+    if (!root.contains(e.relatedTarget)) options().onBlur?.(editor)
+  }, { signal: abort.signal })
+
   root.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && options().onSave) {
       e.preventDefault()
@@ -151,13 +205,21 @@ export function createWordEditor(root, options) {
     editor,
     print,
     openWord,
-    setContent(content) {
-      editor.commands.setContent(content, { emitUpdate: false })
-      countWords()
-    },
-    sync({ readOnly, onSave }) {
-      if (editor.isEditable === !!readOnly) editor.setEditable(!readOnly, false)
+    setContent,
+    // Áp dụng props sau mỗi lần render.
+    sync() {
+      const { value, onSave, disabled, hiddenTools = [] } = options()
+      if (editor.isEditable !== editable()) editor.setEditable(editable(), false)
+      header.inert = !!disabled
       saveButton.hidden = !onSave
+      header.querySelectorAll('[data-tool]').forEach((el) => { el.hidden = hiddenTools.includes(el.dataset.tool) })
+      if (value !== lastValue) {
+        lastValue = value
+        // Bỏ qua khi app chỉ trả lại đúng dữ liệu vừa nhận từ onChange.
+        const echoed = emitted && (value === emitted.json || value === emitted.html)
+        if (value !== undefined && !echoed) setContent(value)
+      }
+      showCount()
     },
     destroy() {
       abort.abort()
