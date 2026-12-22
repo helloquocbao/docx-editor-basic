@@ -1,0 +1,44 @@
+import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
+import { createWordEditor } from './core.js'
+
+export const WordEditor = forwardRef(function WordEditor(props, ref) {
+  const { className = '', style, height = '80vh', readOnly = false, onSave } = props
+  const root = useRef(null)
+  const instance = useRef(null)
+  const latest = useRef(props)
+
+  // Đặt trước effect tạo editor để callback luôn là bản mới nhất.
+  useEffect(() => { latest.current = props })
+
+  useEffect(() => {
+    const created = createWordEditor(root.current, () => latest.current)
+    instance.current = created
+    latest.current.onReady?.(created.editor)
+    return () => {
+      instance.current = null
+      created.destroy()
+    }
+  }, [])
+
+  const hasSave = !!onSave
+  useEffect(() => { instance.current?.sync({ readOnly, onSave: hasSave }) }, [readOnly, hasSave])
+
+  useImperativeHandle(ref, () => ({
+    get editor() { return instance.current?.editor ?? null },
+    getJSON: () => instance.current?.editor.getJSON() ?? null,
+    getHTML: () => instance.current?.editor.getHTML() ?? '',
+    setContent: (content) => instance.current?.setContent(content),
+    openWord: (file) => instance.current
+      ? instance.current.openWord(file) : Promise.reject(new Error('Editor chưa sẵn sàng')),
+    print: () => instance.current?.print(),
+    focus: () => { instance.current?.editor.commands.focus() },
+  }), [])
+
+  return (
+    <div
+      ref={root}
+      className={`rwe${readOnly ? ' rwe-readonly' : ''} ${className}`.trim()}
+      style={{ height, ...style }}
+    />
+  )
+})
